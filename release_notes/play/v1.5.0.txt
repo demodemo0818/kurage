@@ -1,0 +1,8 @@
+<ja-JP>
+・タイムラインをスクロールしている間、上部のバーが隠れて投稿を広く表示できるように
+・「別のアカウントから開く」で、同じ名前の別サーバーのユーザーが開くことがある問題を修正
+</ja-JP>
+<en-US>
+• The top bar now hides while you scroll a timeline, leaving more room for posts
+• Fixed "Open from another account" sometimes opening a same-named user on a different server
+</en-US>
