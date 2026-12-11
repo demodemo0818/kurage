@@ -24,7 +24,7 @@ v1.3.0 の次のリリースから AGP 9 に上げたことで、R8 の最適化
 
 ## AppBar 自動隠しは「本文を resize する」方式では作れない (重ねて動かす)
 
-モバイルレイアウトの AppBar 自動隠し (設定 `hideAppBarOnScroll`、既定 OFF) は、**AppBar を本文の上に重ねて平行移動し、本文の高さは変えない**方式で実装してある ([auto_hide_top_bar.dart](../lib/widgets/auto_hide_top_bar.dart))。仕組みと不変条件は [timeline-internals.md](timeline-internals.md)「AppBar の自動隠し」。過去に一度挫折した機能で、以下は採れない:
+モバイルレイアウトの AppBar 自動隠し (常時有効、設定項目なし) は、**AppBar を本文の上に重ねて平行移動し、本文の高さは変えない**方式で実装してある ([auto_hide_top_bar.dart](../lib/widgets/auto_hide_top_bar.dart))。仕組みと不変条件は [timeline-internals.md](timeline-internals.md)「AppBar の自動隠し」。過去に一度挫折した機能で、以下は採れない:
 
 - **`AnimatedSize(child: AppBar)`**: 中間サイズで child を再 layout しようとして `AppBar` の最小高さ制約と衝突し、大量の例外が出る。
 - **本文を resize する方式全般** (`Align(heightFactor:)` + `ClipRect` で Scaffold の appBar 枠を縮めるなど): リストの viewport 高さが毎フレーム変わるので、(1) 指で動かした量 + AppBar の高さぶん中身が動いて指に追従しない、(2) `scrollable_positioned_list` の alignment は viewport 高さ比なので、アンカーで持っているスクロール位置がずれる。

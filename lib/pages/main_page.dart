@@ -56,15 +56,8 @@ class _MainPageState extends ConsumerState<MainPage>
   /// モバイルレイアウトのカラムタブ (TabBar) の高さ。
   static const double _tabBarHeight = 34;
 
-  /// モバイルレイアウトの AppBar をスクロール連動で隠すためのコントローラ
-  /// (設定 `hideAppBarOnScroll` が ON の時だけ使う)。
+  /// モバイルレイアウトの AppBar をスクロール連動で隠すためのコントローラ。
   late final AutoHideTopBarController _topBar;
-
-  /// モバイルレイアウトの TabBarView を包む subtree のキー。AppBar 自動隠しの
-  /// ON / OFF で Scaffold 内の置き場所が変わっても (body 直下 ⇔ Stack の中)、
-  /// 配下の全カラムの State (スクロール位置 / SSE 購読) を保ったまま
-  /// 付け替えるため。
-  final GlobalKey _columnTabsKey = GlobalKey();
 
   /// j/k 用クロージャの登録先。dispose では `ref` が使えない (Riverpod が
   /// 'Cannot use "ref" after the widget was disposed' を throw する) ので
@@ -710,19 +703,16 @@ class _MainPageState extends ConsumerState<MainPage>
     }
 
     // ===== モバイル (narrow) レイアウト =====
-    // AppBar 自動隠し (設定で opt-in): ON の時は AppBar を Scaffold の appBar
-    // 枠に置かず、本文 (TabBarView) の上に重ねてスクロール量ぶん上へずらす。
-    // 本文の高さは変えず、各カラムのリストの先頭に AppBar ぶんの上余白を
-    // 持たせる (ColumnTimelineView.topBar)。OFF の時は従来どおりの構造。
-    final autoHideAppBar =
-        ref.watch(settingsProvider.select((s) => s.hideAppBarOnScroll));
-    final topBar = autoHideAppBar ? _topBar : null;
-    final topInset = topBar?.extent ?? 0;
+    // AppBar はタイムラインを下へスクロールしている間、隠れる。Scaffold の
+    // appBar 枠には置かず、本文 (TabBarView) の上に重ねてスクロール量ぶん
+    // 上へずらす。本文の高さは変えず、各カラムのリストの先頭に AppBar ぶんの
+    // 上余白を持たせる (ColumnTimelineView.topBar)。
+    final topBar = _topBar;
 
-    final PreferredSizeWidget columnAppBar = AppBar(
-        // 自動隠しの時はステータスバーぶんの余白を Scaffold 側の空 AppBar が
-        // 持つので、こちらは持たない。
-        primary: !autoHideAppBar,
+    final Widget columnAppBar = AppBar(
+        // ステータスバーぶんの余白は Scaffold 側の空 AppBar が持つので、
+        // こちらは持たない。
+        primary: false,
         // 重ねる時の高さ (_topBar.extent) と必ず一致させる
         toolbarHeight: kToolbarHeight,
         title: _buildAppBarTitle(columns),
@@ -889,9 +879,7 @@ class _MainPageState extends ConsumerState<MainPage>
                 ),
       );
 
-    final Widget columnTabs = KeyedSubtree(
-      key: _columnTabsKey,
-      child: TabBarView(
+    final Widget columnTabs = TabBarView(
                 controller: _tabController,
                 // ColumnTimelineView は AutomaticKeepAliveClientMixin で
                 // opt-in しているので、TabBarView が自動的に KeepAlive を
@@ -909,10 +897,9 @@ class _MainPageState extends ConsumerState<MainPage>
                     //
                     // 通知カラムは AppBar を隠さない (隠してよい量を申告する
                     // タイムラインが無いので常に表示)。重なる AppBar のぶんは
-                    // 余白で避ける。自動隠し OFF でも Padding は残して
-                    // ツリーの形を変えない (State を作り直させない)。
+                    // 余白で避ける。
                     return Padding(
-                      padding: EdgeInsets.only(top: topInset),
+                      padding: EdgeInsets.only(top: topBar.extent),
                       child: NotificationsPage(
                         embedded: true,
                         isActive: i == _tabController!.index,
@@ -926,19 +913,14 @@ class _MainPageState extends ConsumerState<MainPage>
                     topBar: topBar,
                   );
                 }),
-              ),
-    );
+              );
 
     return Scaffold(
-      // 自動隠しの時は、ステータスバーの領域 (背景色とアイコンの明暗) だけを
-      // 受け持つ高さ 0 の AppBar を置く。本体の AppBar が上へ逃げても、
-      // ここは常に AppBar と同じ色で塗られたまま残る。
-      appBar: autoHideAppBar
-          ? AppBar(toolbarHeight: 0, automaticallyImplyLeading: false)
-          : columnAppBar,
-      body: topBar == null
-          ? columnTabs
-          : AutoHideTopBarLayout(
+      // ステータスバーの領域 (背景色とアイコンの明暗) だけを受け持つ高さ 0 の
+      // AppBar。本体の AppBar が上へ逃げても、ここは常に AppBar と同じ色で
+      // 塗られたまま残る。
+      appBar: AppBar(toolbarHeight: 0, automaticallyImplyLeading: false),
+      body: AutoHideTopBarLayout(
               controller: topBar,
               bar: columnAppBar,
               // カラムの横スワイプ (TabBarView の PageView 自身のスクロール)

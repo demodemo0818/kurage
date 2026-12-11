@@ -81,10 +81,10 @@ class ColumnTimelineView extends ConsumerStatefulWidget {
   final bool isActive;
 
   /// 非 null なら、このリストの上に AppBar が重なっていて、スクロールに
-  /// 連動して隠れる (モバイルレイアウトで設定 `hideAppBarOnScroll` が ON の
-  /// 時だけ [MainPage] が渡す)。リストは先頭に AppBar ぶんの上余白を持ち、
-  /// 表示中 ([isActive]) のカラムがスクロール量をこのコントローラへ流す。
-  /// null の時は関連する処理が全て no-op になり、従来と同じ挙動。
+  /// 連動して隠れる (モバイルレイアウトの時だけ [MainPage] が渡す)。リストは
+  /// 先頭に AppBar ぶんの上余白を持ち、表示中 ([isActive]) のカラムが
+  /// スクロール量をこのコントローラへ流す。null (ワイドレイアウト) の時は
+  /// 関連する処理が全て no-op になる。
   /// 詳細は docs/timeline-internals.md「AppBar の自動隠し」。
   final AutoHideTopBarController? topBar;
 
@@ -2173,7 +2173,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
   }
 
   // ===== AppBar の自動隠し (widget.topBar) =====
-  // widget.topBar が null (既定 / ワイドレイアウト / 履歴ペイン) の時は、
+  // widget.topBar が null (ワイドレイアウト / 履歴ペイン) の時は、
   // 以下は全て 0 を返すか何もしない。
 
   /// このリストに重なっている AppBar のコントローラ。履歴ペインは AppBar の

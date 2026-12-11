@@ -41,18 +41,18 @@ Fedibird の分割タイムライン (fedibird/mastodon #382〜#389) に倣っ�
 - **refresh の atTop ピン留めの例外**: 上の「refresh 系に atTop ピン留めを足さない」の唯一の例外として、**分割中のライブペインが最上部にいる時だけ** `_runRefresh` も先頭にピン留めし未読に積まない (`pinLiveTop`)。ライブペインは最新を眺める専用で読書位置は履歴ペインが持つため、復帰時に位置を失う回帰は起きない。分割していない時の挙動は変えないこと。
 - 同じ投稿が両ペインに同時に出ることがあるが、PostTile の UI 状態 (お気に入り / アクションバー展開など) は status ID キーの静的 Map なので両方で揃う。
 
-## AppBar の自動隠し (モバイルレイアウト、設定 `hideAppBarOnScroll`)
+## AppBar の自動隠し (モバイルレイアウト)
 
-下へスクロールしている間、モバイルレイアウトの AppBar (タイトル + カラムタブ) を隠す。既定 OFF。採れない方式とその理由は [pitfalls.md](pitfalls.md)「AppBar 自動隠しは本文を resize する方式では作れない」。
+下へスクロールしている間、モバイルレイアウトの AppBar (タイトル + カラムタブ) を隠す。常時有効で設定項目は無い。採れない方式とその理由は [pitfalls.md](pitfalls.md)「AppBar 自動隠しは本文を resize する方式では作れない」。
 
-- **構造**: ON の時、[main_page.dart](../lib/pages/main_page.dart) は AppBar を Scaffold の appBar 枠に置かず、`AutoHideTopBarLayout` ([auto_hide_top_bar.dart](../lib/widgets/auto_hide_top_bar.dart)) で本文 (`TabBarView`) の上に重ねて、隠れた量だけ上へ平行移動する。**本文の高さは変わらない** (リストの viewport が動かないので、アンカーの alignment も指への追従も崩れない)。Scaffold の appBar 枠にはステータスバー領域 (背景色とアイコンの明暗) だけを受け持つ高さ 0 の AppBar を置く。`TabBarView` は `_columnTabsKey` (GlobalKey) 付きの subtree なので、設定の切替で置き場所が変わっても配下のカラムの State は作り直されない。OFF の時は従来と同じ構造で、`ColumnTimelineView.topBar` が null になり以下は全て no-op。
+- **構造**: [main_page.dart](../lib/pages/main_page.dart) は AppBar を Scaffold の appBar 枠に置かず、`AutoHideTopBarLayout` ([auto_hide_top_bar.dart](../lib/widgets/auto_hide_top_bar.dart)) で本文 (`TabBarView`) の上に重ねて、隠れた量だけ上へ平行移動する。**本文の高さは変わらない** (リストの viewport が動かないので、アンカーの alignment も指への追従も崩れない)。Scaffold の appBar 枠にはステータスバー領域 (背景色とアイコンの明暗) だけを受け持つ高さ 0 の AppBar を置く。ワイドレイアウト (AppBar 無し) と履歴ペインでは `ColumnTimelineView.topBar` が null になり、以下は全て no-op。
 - **上余白は index 0 の item が持つ**: リストは AppBar に隠れる範囲を空けるため、先頭の item を `Padding(top: _topInset)` で包む (`ScrollablePositionedList.padding` は経路で基準が食い違うので使わない)。パッケージから見るとただの背の高い item なので、`jumpTo(0, 0)` / `scrollTo(0)` / `_isAtTop` はそのまま正しい。
 - **アンカーは「中身の上端」で持つ**: index 0 の `itemLeadingEdge` は余白の上端になる。新着が上に入ると同じ投稿が index 0 でなくなり余白も外れるので、余白込みの値のまま復元すると AppBar の高さぶんずれる。**アンカーを読む時は必ず `_contentLeadingEdge` (index 0 なら余白を足す)、戻す時は `_jumpToLeadingEdge` (index 0 なら引く)** を通す。`itemLeadingEdge` を生でアンカーに使わないこと。
 - **隠してよい量の上限 (`setLimit`)**: AppBar は「リストが先頭からスクロールされた量」までしか隠さない。上限が無いと、先頭付近で AppBar の跡に index 0 の上余白が空白として見える。表示中のカラム (`isActive`) が `_onScrollPositions` → `_syncTopBarLimit` で申告する。positions の更新は 1 フレーム遅れなので、先頭へ `jumpTo` する `_jumpToTop` は自分で `setLimit(0)` を呼んで空白の 1 フレームを防ぐ。カラムが切り替わると main_page が `collapseLimit()` で上限を 0 に戻し (= AppBar を出す)、新しく表示されたカラムが申告し直す。通知カラムは申告しないので常に表示。
 - **流すのはユーザーのスクロール量だけ**: `_driveTopBar` が `ScrollUpdateNotification.scrollDelta` を流す。プログラムによる移動は除外する — `jumpTo` はパッケージ内部の ScrollController を 0 へ戻すため実際の移動量と無関係な delta が同期で飛ぶ (`_inProgrammaticJump`)、`scrollTo` は別リストへの切替で ±2 画面ぶんの delta が出る (`_programmaticScrollUntil`)。**`_itemScrollController.jumpTo` を生で呼ばず `_jumpToTop` / `_jumpToLeadingEdge` を使う**のはこのためでもある。端を越えたバウンス中 (`metrics.outOfRange`) も無視する。
 - **AppBar に覆われている範囲は「見えている」に数えない**: 未読の既読判定 / j・k の基点 / 分割開始・解除時のアンカー換算は `_coveredRatio` / `_coveredPx` で AppBar の下端を上端として扱う。上端に重ねるバッジ・バナーは `_belowTopBar` で AppBar の下端に追従させる (購読は ValueListenableBuilder 単位なのでリスト本体は rebuild されない)。
 - **コントローラの値を変えるタイミング**: スクロール通知は layout 中に飛んでくることがあり、その場で値を変えると購読側が `setState() called during build` で落ちる。`AutoHideTopBarController._mutate` が persistentCallbacks フェーズの時だけ次フレームに回す。
-- **テスト**: [test/widgets/timeline_auto_hide_app_bar_test.dart](../test/widgets/timeline_auto_hide_app_bar_test.dart) が実物の `ColumnTimelineView` / `MainPage` を MockClient に繋いで、AppBar の出入り・先頭での位置・アンカー復元・設定切替を確認している。この領域を触ったら必ず通すこと。
+- **テスト**: [test/widgets/timeline_auto_hide_app_bar_test.dart](../test/widgets/timeline_auto_hide_app_bar_test.dart) が実物の `ColumnTimelineView` / `MainPage` を MockClient に繋いで、AppBar の出入り・先頭での位置・アンカー復元を確認している。この領域を触ったら必ず通すこと。
 
 ## PostTile のレンダリングコスト
 

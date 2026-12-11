@@ -22,7 +22,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:kurage/l10n/l10n.dart';
 import 'package:kurage/pages/main_page.dart';
-import 'package:kurage/providers/settings_provider.dart';
 import 'package:kurage/services/mastodon_api.dart' as api;
 import 'package:kurage/widgets/auto_hide_top_bar.dart';
 import 'package:kurage/widgets/timeline_view.dart';
@@ -316,7 +315,7 @@ void main() {
     expect(postTop(tester, 0), closeTo(before, 1));
   });
 
-  testWidgets('topBar を渡さなければ上余白は無い (従来どおり)', (tester) async {
+  testWidgets('topBar を渡さなければ上余白は無い (ワイドレイアウト)', (tester) async {
     await pumpTimeline(tester, withBar: false);
     expect(postTop(tester, 0), 0);
 
@@ -345,10 +344,7 @@ void main() {
     const toolbarHeight = kToolbarHeight;
     const barExtent = kToolbarHeight + 34;
 
-    Future<void> pumpMainPage(
-      WidgetTester tester, {
-      required bool autoHide,
-    }) async {
+    Future<void> pumpMainPage(WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({
         'accounts': jsonEncode([_accountJson]),
         'columns': jsonEncode([
@@ -360,10 +356,7 @@ void main() {
             ],
           },
         ]),
-        'appearanceSettings': jsonEncode({
-          'streamingEnabled': false,
-          'hideAppBarOnScroll': autoHide,
-        }),
+        'appearanceSettings': jsonEncode({'streamingEnabled': false}),
       });
       // スマホ相当の幅 (ワイドレイアウトの閾値未満)
       tester.view.physicalSize = const Size(400, 800);
@@ -386,11 +379,8 @@ void main() {
     double tabBarTop(WidgetTester tester) =>
         tester.getTopLeft(find.byType(TabBar)).dy;
 
-    State homeTimelineState(WidgetTester tester) =>
-        tester.state(find.byType(ColumnTimelineView).first);
-
-    testWidgets('自動隠し ON: AppBar が本文に重なり、下スクロールで画面外へ出る', (tester) async {
-      await pumpMainPage(tester, autoHide: true);
+    testWidgets('AppBar が本文に重なり、下スクロールで画面外へ出る', (tester) async {
+      await pumpMainPage(tester);
 
       expect(tabBarTop(tester), toolbarHeight);
       expect(postTop(tester, 0), barExtent);
@@ -403,44 +393,6 @@ void main() {
       // 隣のカラムへスワイプし始めると AppBar が戻る
       await tester.drag(find.byType(TabBarView), const Offset(-150, 0));
       await settle(tester);
-      expect(tabBarTop(tester), toolbarHeight);
-    });
-
-    testWidgets('自動隠し OFF: AppBar は動かず、本文はその下 (従来どおり)', (tester) async {
-      await pumpMainPage(tester, autoHide: false);
-
-      expect(tabBarTop(tester), toolbarHeight);
-      expect(postTop(tester, 0), barExtent);
-      expect(
-        tester.getTopLeft(find.byType(ColumnTimelineView).first).dy,
-        barExtent,
-      );
-
-      await scrollDown(tester, 400);
-      expect(tabBarTop(tester), toolbarHeight);
-    });
-
-    testWidgets('設定の切替でタイムラインの State が作り直されない', (tester) async {
-      await pumpMainPage(tester, autoHide: false);
-      await scrollDown(tester, 400);
-      final state = homeTimelineState(tester);
-      final settings = ProviderScope.containerOf(
-        tester.element(find.byType(MainPage)),
-      ).read(settingsProvider.notifier);
-
-      await tester.runAsync(() => settings.setHideAppBarOnScroll(true));
-      await settle(tester);
-      expect(tester.takeException(), isNull);
-      expect(homeTimelineState(tester), same(state));
-      expect(tester.getTopLeft(find.byType(ColumnTimelineView).first).dy, 0);
-
-      await scrollDown(tester, 400);
-      expect(tabBarTop(tester), toolbarHeight - barExtent);
-
-      await tester.runAsync(() => settings.setHideAppBarOnScroll(false));
-      await settle(tester);
-      expect(tester.takeException(), isNull);
-      expect(homeTimelineState(tester), same(state));
       expect(tabBarTop(tester), toolbarHeight);
     });
   });
