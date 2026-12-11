@@ -1,0 +1,89 @@
+name: Build (Linux)
+
+# Linux デスクトップ版 (x64) をビルドし、tar.gz を artifact に保存する。
+# Flutter のデスクトップビルドはクロスコンパイル不可で Linux ホストが必須のため、
+# 開発機 (Mac / Windows) では作れない。現状は動作確認用で、GitHub Release には
+# 添付しない (配布を始める時は release-windows.yml と同様にタグ push へ広げる)。
+#
+# push は Linux ランナー周り (linux/ とこのファイル) を触った時だけ走らせる。
+# `branches` を指定しているのは、タグ push では paths フィルタが評価されず
+# 全タグで走ってしまうのを避けるため。
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "linux/**"
+      - ".github/workflows/build-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-tarball:
+    name: Build Linux tar.gz
+    # 成果物は「ビルドした環境以降の glibc」でしか動かないので、ランナーの版を
+    # 固定する (ubuntu-latest が上がると古い Ubuntu で起動しなくなる)。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 実 Firebase 設定は git 管理外 (ci.yml と同じ方式)。Linux は実行時に
+      # Firebase 初期化を skip するので、ダミーの example で機能的にも問題ない。
+      - name: Provide dummy Firebase config
+        run: cp lib/firebase_options.dart.example lib/firebase_options.dart
+
+      # 前半は Flutter の Linux ビルド必須分、後半はプラグインが pkg-config /
+      # find_package で要求する分:
+      #   libsecret-1-dev      … flutter_secure_storage_linux
+      #   libgstreamer*-dev    … audioplayers_linux
+      #   libcurl4-openssl-dev … sentry_flutter (sentry-native の HTTP 送信)
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsecret-1-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libcurl4-openssl-dev
+
+      # ローカルと合わせて pin (ci.yml / release-windows.yml と同時に更新すること)。
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build
+        run: flutter build linux --release
+
+      # upload-artifact の zip は実行権限を落とすので、先に tar.gz にまとめる。
+      # 名前は Windows zip と同じ規則 (pubspec の version から +BUILD を除く)。
+      - name: Package tar.gz
+        run: |
+          ver=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/')
+          test -n "$ver"
+          test -x build/linux/x64/release/bundle/kurage
+          mkdir -p dist
+          tar -C build/linux/x64/release \
+            --transform "s,^bundle,Kurage-v${ver}," \
+            -czf "dist/kurage-v${ver}-linux-x64.tar.gz" bundle
+          ls -lh dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-tarball
+          path: dist/*-linux-x64.tar.gz
+          if-no-files-found: error
