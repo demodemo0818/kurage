@@ -40,7 +40,7 @@ dart run flutter_launcher_icons         # アプリアイコン再生成 (pubspe
 - **純粋ロジック (models / utils)**: プラグイン初期化なしに動かせる純粋 Dart のパース・変換・マージロジック。新規テストは [test/models/status_test.dart](test/models/status_test.dart) のパターン (最小オブジェクトを直接組む or 最小 JSON Map を使う) に倣う。
 - **API レイヤー / プロバイダ**: [mastodon_api.dart](lib/services/mastodon_api.dart) の HTTP は全てトップレベル変数 `httpClient` (テスト用 seam) 経由なので、テストから `MockClient` に差し替えて偽レスポンスを返せる。Completer でレスポンスをゲートすれば非同期競合 (フェッチ in-flight 中の状態変更) も決定的に再現できる。パターンは [test/providers/notifications_provider_race_test.dart](test/providers/notifications_provider_race_test.dart) に倣う (SharedPreferences は `setMockInitialValues`、SSE は flutter_test の HTTP 遮断で接続失敗するだけなので container.dispose で後始末)。Hive (`_cacheBox`) を触る関数 (タイムライン系) のテストは別途 Hive の初期化が必要な点に注意。
 
-UI (widget) の自動テストは現状なし (timeline_view / post_tile はサイズと依存の都合でコスト高。検証は実機/手動)。
+UI (widget) の自動テストはごく一部のみ (検証は基本的に実機/手動)。実物の `ColumnTimelineView` / `MainPage` を動かす例は [test/widgets/timeline_auto_hide_app_bar_test.dart](test/widgets/timeline_auto_hide_app_bar_test.dart) (Hive はメモリ上の Box、`compute` の完了待ちに `tester.runAsync`、常駐タイマーがあるので `pumpAndSettle` は使わない)。
 
 ## アーキテクチャ
 
@@ -50,7 +50,7 @@ UI (widget) の自動テストは現状なし (timeline_view / post_tile はサ�
 主な Provider：
 - [authProvider](lib/providers/auth_provider.dart) — マルチアカウント認証情報のリストのみ。各アカウントに `accountColor` 割当。`SharedPreferences['accounts']` に永続化。**「current アカウント (= プライマリ)」概念は廃止**。各画面が必要に応じて (a) ローカル state + SharedPreferences で「最後に使ったアカウント」を覚える (post_page の `post_last_used_accounts` / search_page の `search_last_account_id`)、(b) 明示的な `accountId` パラメタで指定する (post_tile / thread_page など)、(c) `accounts.first` フォールバックを使う、のいずれかで対処する。
 - [columnProvider](lib/providers/column_provider.dart) — マルチカラムタイムライン設定。`SharedPreferences['columns']`。
-- [settingsProvider](lib/providers/settings_provider.dart) — 外観・挙動設定（`themeMode` (light/dark/system 3 択。旧 `isDarkMode` (bool) からの後方互換読み込みあり)、テーマカラー、フォント、絵文字倍率、CW自動展開、スリープ無効、絵文字アニメ無効、デフォルト投稿言語、リアクション数表示、折りたたみ行数、`streamingEnabled` (SSE 即時更新)、`showVia` (投稿元アプリ表示)、`timelineSplitRatio` (タイムライン分割表示のライブペイン比率 %)、確認ダイアログ各種 (ブースト/お気に入り/ブックマークは **実行と解除で別フラグ** に分離)、`appLockEnabled` / `appLockBiometric` / `appLockTimeoutSeconds` (アプリロック機能、↓「アプリロック」セクション参照) 等）。`appearanceSettings` キー。
+- [settingsProvider](lib/providers/settings_provider.dart) — 外観・挙動設定（`themeMode` (light/dark/system 3 択。旧 `isDarkMode` (bool) からの後方互換読み込みあり)、テーマカラー、フォント、絵文字倍率、CW自動展開、スリープ無効、絵文字アニメ無効、デフォルト投稿言語、リアクション数表示、折りたたみ行数、`streamingEnabled` (SSE 即時更新)、`showVia` (投稿元アプリ表示)、`hideAppBarOnScroll` (モバイルレイアウトでスクロール中に AppBar を隠す。既定 OFF)、`timelineSplitRatio` (タイムライン分割表示のライブペイン比率 %)、確認ダイアログ各種 (ブースト/お気に入り/ブックマークは **実行と解除で別フラグ** に分離)、`appLockEnabled` / `appLockBiometric` / `appLockTimeoutSeconds` (アプリロック機能、↓「アプリロック」セクション参照) 等）。`appearanceSettings` キー。
 - [notificationsProvider](lib/providers/notifications_provider.dart) — 通知一覧。**マルチアカウント対応**（複数アカウントの通知をマージ）、未読カウント、SSE 購読、`unreadNotificationCountProvider` を別途公開してナビバッジに使用。通知ページを開いている最中にストリームで新着が届いたケースもバッジが消えるよう、`markAsRead` で list の identity を変えて Provider 再通知している点に注意。
 - [conversationsProvider](lib/providers/conversations_provider.dart) — DM 会話一覧。マルチアカウント対応。
 - [tabStateProvider](lib/providers/tab_state_provider.dart) — BottomNav の現在タブの真実のソース。`RootPage` がこれを `ref.watch` してレンダリング、`PushNotificationService` の通知タップコールバックからも書き換えられる。**注**: `_tabController.index` (カラム切替用) と混同しない。タブスワイプで通知ページに飛ぶバグの再発防止のため、カラム TabController からは `tabStateProvider` に書き込まないこと。
@@ -139,6 +139,7 @@ Firebase Cloud Messaging + 自前の Cloudflare Worker リレー経由で動作�
 - スクロール位置の復元は必ず `_restoreScrollAnchor` 経由 (生 `jumpTo` 禁止)。**refresh 系に「atTop ならピン留め」を足さない** (アプリ復帰時に位置を失う回帰。過去に一度入れて撤回済み)。atTop ピン留めは SSE フラッシュだけが行う (唯一の例外は分割表示中のライブペイン)
 - **タイムライン分割表示** (上 = ライブ / 下 = 履歴ペイン、Fedibird 由来): 履歴ペインは `historySnapshot` 付きの `ColumnTimelineView` で、SSE / refresh / `_saveToCache` を `_isHistoryPane` で止めている。ライブ側は分割していなくても `Column > Expanded` の形を保つ (形を変えるとスクロール位置を失う)。詳細は同ドキュメント「タイムライン分割表示」
 - 非表示タブは SSE 購読しない (`isActive`)。未読セマンティクスは「アンカーより上にある新着」
+- **AppBar の自動隠し** (モバイルレイアウト、設定で opt-in): AppBar を本文に重ねて動かし、リストは index 0 の item に上余白を持たせる。アンカーの読み書きは必ず `_contentLeadingEdge` / `_jumpToLeadingEdge`、先頭へのジャンプは `_jumpToTop` を通す (生の `itemLeadingEdge` / `jumpTo` を使うと AppBar の高さぶんずれる・AppBar が誤動作する)。詳細は同ドキュメント「AppBar の自動隠し」
 - PostTile はパース結果を `_cachedParseSpans` でメモ化し、画像は表示サイズ相当でデコードする (詳細は同ドキュメント「PostTile のレンダリングコスト」)
 
 ### 投稿コンテンツのレンダリング
@@ -170,7 +171,7 @@ Firebase Cloud Messaging + 自前の Cloudflare Worker リレー経由で動作�
 - **Android release: `getIdentifier` でしか参照しないリソースは resource shrinker に消される** → keep.xml に追記 + AAB 内の残存確認 (通知アイコン障害の真因)
 - **`scrollable_positioned_list` は画面外 tile の State を破棄** → 消えてはいけない UI 状態は status ID キーの `static final Map` で持つ
 - **スクロール通知中の同期 setState / Provider 更新はアサート違反** → `addPostFrameCallback` で次フレームに遅延
-- **AppBar 自動隠しは `AnimatedSize(child: AppBar)` では実装不可** (過去に挫折済み。安易に着手しない)
+- **AppBar 自動隠しは本文を resize する方式 (`AnimatedSize` 等) や `ScrollablePositionedList.padding` では作れない** (指に追従しない / アンカーがずれる / 先頭の投稿が AppBar の裏に潜る) → AppBar を本文に重ねて動かし、上余白は index 0 の item に持たせる (実装済み)
 - **カラム TabController から `tabStateProvider` に書き込まない** (カラムスワイプで通知ページに飛ぶ回帰)
 - **OGP は `status.card` のみ** (クライアント側 fetch の再導入は N+1 HTTP になるため要検討)
 - **gifv をタイムラインで自動再生しない** (ExoPlayer デコーダー上限超過で native クラッシュ)

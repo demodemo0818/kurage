@@ -547,6 +547,15 @@ class AppearanceSettingsPage extends ConsumerWidget {
                 secondary:
                     const Icon(Icons.smartphone, color: Colors.blueGrey),
               ),
+              SwitchListTile(
+                title: Text(context.l10n.appearanceHideAppBarOnScrollTitle),
+                subtitle:
+                    Text(context.l10n.appearanceHideAppBarOnScrollSubtitle),
+                value: settings.hideAppBarOnScroll,
+                onChanged: notifier.setHideAppBarOnScroll,
+                secondary:
+                    const Icon(Icons.vertical_align_top, color: Colors.teal),
+              ),
             ],
           ),
 

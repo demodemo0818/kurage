@@ -18,6 +18,7 @@ import '../services/mastodon_api.dart'
         fetchTimelineForAccount,
         fetchBookmarksOrFavouritesWithPagination,
         subscribeTimelineUpdates;
+import 'auto_hide_top_bar.dart';
 import 'post_tile.dart';
 import 'gap_tile.dart';
 import 'timeline_post_decoration.dart';
@@ -79,11 +80,20 @@ class ColumnTimelineView extends ConsumerStatefulWidget {
   /// 取りに行くので投稿は失われない。
   final bool isActive;
 
+  /// 非 null なら、このリストの上に AppBar が重なっていて、スクロールに
+  /// 連動して隠れる (モバイルレイアウトで設定 `hideAppBarOnScroll` が ON の
+  /// 時だけ [MainPage] が渡す)。リストは先頭に AppBar ぶんの上余白を持ち、
+  /// 表示中 ([isActive]) のカラムがスクロール量をこのコントローラへ流す。
+  /// null の時は関連する処理が全て no-op になり、従来と同じ挙動。
+  /// 詳細は docs/timeline-internals.md「AppBar の自動隠し」。
+  final AutoHideTopBarController? topBar;
+
   const ColumnTimelineView({
     super.key,
     required this.column,
     this.isActive = true,
     this.historySnapshot,
+    this.topBar,
   });
 
   @override
@@ -99,9 +109,12 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
   /// リストを先頭へスクロールする
   void scrollToTop() {
     if (_itemScrollController.isAttached) {
+      const duration = Duration(milliseconds: 300);
+      _markProgrammaticScroll(duration);
+      if (widget.isActive) _topBar?.show();
       _itemScrollController.scrollTo(
         index: 0,
-        duration: const Duration(milliseconds: 300),
+        duration: duration,
         curve: Curves.easeOut,
       );
     }
@@ -117,18 +130,27 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return;
     // 画面内に見えている item のうち、上端が最も上 (= 最上部) のものを基点に。
+    // AppBar が重なっている時は、その下端より下に出ているものだけを数える
+    // (1px の余裕は、前回揃えた item の直前が丸め誤差で残るのを避けるため)。
+    final covered = _coveredRatio;
+    final visibleFrom =
+        covered > 0 ? covered + 1 / _liveViewportHeight : 0.0;
     final top = positions
-        .where((p) => p.itemTrailingEdge > 0)
+        .where((p) => p.itemTrailingEdge > visibleFrom)
         .fold<ItemPosition?>(null, (acc, p) {
       if (acc == null || p.itemLeadingEdge < acc.itemLeadingEdge) return p;
       return acc;
     });
     if (top == null) return;
     final target = (top.index + delta).clamp(0, _items.length - 1);
+    const duration = Duration(milliseconds: 200);
+    // キー送りでは AppBar を出し入れしない (今の AppBar の下端に揃える)。
+    _markProgrammaticScroll(duration);
     _itemScrollController.scrollTo(
       index: target,
-      alignment: 0,
-      duration: const Duration(milliseconds: 200),
+      // index 0 は自前の上余白を持つので 0 で AppBar の下に来る
+      alignment: target == 0 ? 0 : covered,
+      duration: duration,
       curve: Curves.easeOut,
     );
   }
@@ -198,11 +220,13 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     // 高さ基準に換算して「画面上の同じ投稿が履歴ペインの上端付近に来る」
     // ようにする。
     final historyHeight = _historyPaneHeight(_currentSplitRatio);
+    // AppBar が重なっている時は、その下端を「見えている上端」として扱う。
     final historyAnchor = (anchor == null || historyHeight <= 0)
         ? anchor
         : (
             id: anchor.id,
-            alignment: anchor.alignment * _layoutHeight / historyHeight,
+            alignment: (anchor.alignment * _layoutHeight - _coveredPx) /
+                historyHeight,
           );
     final key = GlobalKey<ColumnTimelineViewState>();
     setState(() {
@@ -225,7 +249,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     _publishSplitState();
     _lastKnownAtTop = true;
     if (_itemScrollController.isAttached) {
-      _itemScrollController.jumpTo(index: 0, alignment: 0);
+      _jumpToTop();
     }
     // スクロール中で保留されていた SSE 新着をライブペインに流す
     if (_pendingStreamUpdates.isNotEmpty) {
@@ -270,7 +294,8 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
         : (
             id: historyAnchor.id,
             alignment:
-                historyAnchor.alignment * historyHeight / _layoutHeight,
+                (historyAnchor.alignment * historyHeight + _coveredPx) /
+                    _layoutHeight,
           );
     final historyPostIds = {
       for (final it in history._items)
@@ -544,6 +569,8 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
       _invalidateKnownIds();
       _syncUnreadCount();
       _publishSplitState();
+      // リストを作り直すので、隠れていた AppBar は出し直す
+      if (widget.isActive) _topBar?.collapseLimit();
       // 次の build で _loadFromCacheOrInitial が走るのでここでは呼ばない。
       // (build 前に postFrame で呼んでもよいが、build 内のフックに任せた方が
       //  「_initialLoading が立っている間は spinner を出す」など UI 状態と
@@ -565,6 +592,16 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
         // 裏に回った → SSE を解除して CPU を解放
         _unsubscribeFromStreams();
       }
+    }
+
+    // 表示中のカラムになった / AppBar 自動隠しが ON になった: 今のスクロール
+    // 位置から「AppBar を隠してよい量」を申告し直す (build 中なので次フレーム)。
+    if (widget.topBar != null &&
+        widget.isActive &&
+        (!oldWidget.isActive || oldWidget.topBar != widget.topBar)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncTopBarLimit();
+      });
     }
   }
 
@@ -1208,7 +1245,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     if (_itemScrollController.isAttached) {
       if (atTop) {
         // 最上部にいたなら新着が見えるよう先頭にピン留め
-        _itemScrollController.jumpTo(index: 0, alignment: 0);
+        _jumpToTop();
       } else if (anchor != null) {
         _restoreScrollAnchor(anchor);
       }
@@ -1530,6 +1567,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     _lastScrollNotificationAt = DateTime.now();
+    _driveTopBar(notification);
     if (notification is ScrollStartNotification) {
       _scrollDepth++;
       if (_streamDebugLog) {
@@ -1542,6 +1580,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
         debugPrint('[Stream] scroll END depth=$_scrollDepth '
             'pending=${_pendingStreamUpdates.length}');
       }
+      if (_scrollDepth == 0 && widget.isActive) _topBar?.settle();
       if (_scrollDepth == 0 && _pendingStreamUpdates.isNotEmpty) {
         // 通知ハンドラ内で同期に setState を呼ぶと build/paint 中に
         // 衝突しうるので、次フレームに逃がす。
@@ -1561,13 +1600,17 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     // 空になったときのフォールバック値を新鮮に保つ)。
     _isAtTop();
 
+    _syncTopBarLimit();
+
     // 画面に少しでも見えている投稿を未読セットから取り除く。
     // バッジは ValueListenableBuilder で個別に購読しているので setState
     // は不要 (旧実装はスクロール毎に setState を撃ってリスト全体を rebuild
     // させており、これがスクロール詰まりの主因の一つだった)。
     if (_unreadIds.isNotEmpty) {
+      // AppBar が重なっている範囲は「見えている」に数えない
+      final visibleFrom = _coveredRatio;
       for (final p in positions) {
-        if (p.itemTrailingEdge > 0 && p.itemLeadingEdge < 1 &&
+        if (p.itemTrailingEdge > visibleFrom && p.itemLeadingEdge < 1 &&
             p.index >= 0 && p.index < _items.length) {
           final item = _items[p.index];
           if (item is PostItem) {
@@ -1874,7 +1917,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
         _syncUnreadCount();
         _saveToCache(); // キャッシュ更新
         if (pinLiveTop && _itemScrollController.isAttached) {
-          _itemScrollController.jumpTo(index: 0, alignment: 0);
+          _jumpToTop();
         } else {
           _restoreScrollAnchor(anchor);
         }
@@ -2003,7 +2046,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
       _ => null,
     };
     if (id == null) return null;
-    return (id: id, alignment: best.itemLeadingEdge);
+    return (id: id, alignment: _contentLeadingEdge(best));
   }
 
   /// 現在画面に表示中のアイテムのうち、画面上端に最も近いものの
@@ -2011,6 +2054,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
   ///
   /// alignment は `scrollable_positioned_list` の itemLeadingEdge と同じ意味で、
   /// 0.0 が画面最上端、1.0 が画面最下端。負の値はアイテムが上に隠れた状態。
+  /// (index 0 が上余白を持つ時は、余白を除いた中身の上端。`_contentLeadingEdge`)
   ({String id, double alignment})? _captureScrollAnchor() {
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return null;
@@ -2033,7 +2077,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
       _ => null,
     };
     if (id == null) return null;
-    return (id: id, alignment: topVisible.itemLeadingEdge);
+    return (id: id, alignment: _contentLeadingEdge(topVisible));
   }
 
   /// タップされた投稿を新しいスクロールアンカーに移し替える。
@@ -2057,10 +2101,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     final positions = _itemPositionsListener.itemPositions.value
         .where((p) => p.index == idx);
     if (positions.isEmpty) return;
-    _itemScrollController.jumpTo(
-      index: idx,
-      alignment: positions.first.itemLeadingEdge,
-    );
+    _jumpToLeadingEdge(idx, _contentLeadingEdge(positions.first));
   }
 
   /// 記録しておいたアンカーを使って、更新後のリストでも同じ視覚位置にスクロール。
@@ -2092,13 +2133,154 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
         // フレームを跨いだので index を id から取り直す
         final idx = _indexOfAnchorId(anchor.id);
         if (idx < 0) return;
-        _itemScrollController.jumpTo(index: idx, alignment: anchor.alignment);
+        _jumpToLeadingEdge(idx, anchor.alignment);
       });
       return;
     }
-    _itemScrollController.jumpTo(
-      index: newIndex,
-      alignment: anchor.alignment,
+    _jumpToLeadingEdge(newIndex, anchor.alignment);
+  }
+
+  /// `index` の item の中身の上端が、viewport 高さ比で `leadingEdge` の位置に
+  /// 来るようジャンプする (`_contentLeadingEdge` で読んだ値を復元する用)。
+  void _jumpToLeadingEdge(int index, double leadingEdge) {
+    _runProgrammaticJump(() {
+      _itemScrollController.jumpTo(
+        index: index,
+        alignment: index == 0 ? leadingEdge - _topInsetRatio : leadingEdge,
+      );
+    });
+  }
+
+  /// item の「中身」の上端 (viewport 高さ比)。
+  ///
+  /// AppBar が重なっている時、index 0 の item は AppBar ぶんの上余白
+  /// (`_topInset`) を自分の中に持つので、パッケージが返す上端は余白の上端に
+  /// なる。アンカーは「投稿の見えている位置」で持ちたい — 新着が上に入ると
+  /// 同じ投稿が index 0 でなくなり余白も外れるので、余白込みの値のまま
+  /// 復元すると余白ぶん上へずれる。読む時に余白を足し、戻す時
+  /// (`_jumpToLeadingEdge`) に index 0 なら引く。
+  double _contentLeadingEdge(ItemPosition p) =>
+      p.index == 0 ? p.itemLeadingEdge + _topInsetRatio : p.itemLeadingEdge;
+
+  /// リストの先頭へジャンプする。
+  void _jumpToTop() {
+    _runProgrammaticJump(() {
+      _itemScrollController.jumpTo(index: 0, alignment: 0);
+    });
+    // 先頭では AppBar を隠せない。positions の更新 (次フレーム) を待つと
+    // 1 フレームだけ AppBar の跡に上余白が空白で見えるので、ここで先に戻す。
+    if (widget.isActive) _topBar?.setLimit(0);
+  }
+
+  // ===== AppBar の自動隠し (widget.topBar) =====
+  // widget.topBar が null (既定 / ワイドレイアウト / 履歴ペイン) の時は、
+  // 以下は全て 0 を返すか何もしない。
+
+  /// このリストに重なっている AppBar のコントローラ。履歴ペインは AppBar の
+  /// 下に無いので常に null。
+  AutoHideTopBarController? get _topBar =>
+      _isHistoryPane ? null : widget.topBar;
+
+  /// index 0 の item に持たせる上余白 (= AppBar の高さ)。
+  ///
+  /// `ScrollablePositionedList.padding` は使わない: パッケージは上パディングを
+  /// index 0 と同じ sliver に入れるため、`jumpTo` / 遠い `scrollTo` は
+  /// 「パディングの上端」、近い `scrollTo` と `itemLeadingEdge` は「item の
+  /// 上端」が基準になり、経路で食い違う (しかも近い / 遠いの判定は外から
+  /// 見えない内部のレイアウト状況で決まる)。余白を item の一部にしてしまえば
+  /// パッケージから見てただの背の高い item なので、全経路で一貫する。
+  double get _topInset => _topBar?.extent ?? 0;
+
+  /// ライブ側リストの viewport 高さ (分割中は上側ペインの高さ)。
+  double get _liveViewportHeight {
+    if (!isSplit) return _layoutHeight;
+    return _layoutHeight -
+        kTimelineSplitterHeight -
+        _historyPaneHeight(_currentSplitRatio);
+  }
+
+  /// 上余白の viewport 高さ比 (`itemLeadingEdge` と同じ単位)。
+  double get _topInsetRatio {
+    final h = _liveViewportHeight;
+    return h > 0 ? _topInset / h : 0;
+  }
+
+  /// いま AppBar に覆われている高さ (px)。
+  double get _coveredPx => _topBar?.visibleExtent ?? 0;
+
+  /// いま AppBar に覆われている範囲の下端 (viewport 高さ比)。
+  double get _coveredRatio {
+    final h = _liveViewportHeight;
+    return h > 0 ? _coveredPx / h : 0;
+  }
+
+  /// `jumpTo` 実行中か。`jumpTo` は内部の ScrollController を 0 へ戻すため、
+  /// 実際の移動量と無関係な scrollDelta の通知が同期で飛んでくる。
+  bool _inProgrammaticJump = false;
+
+  /// この時刻までは `scrollTo` のアニメーション中とみなす。
+  DateTime? _programmaticScrollUntil;
+
+  void _runProgrammaticJump(VoidCallback jump) {
+    _inProgrammaticJump = true;
+    try {
+      jump();
+    } finally {
+      _inProgrammaticJump = false;
+    }
+  }
+
+  void _markProgrammaticScroll(Duration duration) {
+    _programmaticScrollUntil =
+        DateTime.now().add(duration + const Duration(milliseconds: 100));
+  }
+
+  /// ユーザーのスクロール量を AppBar へ流す。プログラムによる移動
+  /// (アンカー復元の `jumpTo` / 先頭へ戻る `scrollTo`) と、端を越えた
+  /// バウンス中の移動は AppBar を動かさない。
+  void _driveTopBar(ScrollNotification notification) {
+    final bar = _topBar;
+    if (bar == null || !widget.isActive) return;
+    if (notification is! ScrollUpdateNotification) return;
+    final delta = notification.scrollDelta;
+    if (delta == null || _inProgrammaticJump) return;
+    if (notification.metrics.outOfRange) return;
+    if (notification.dragDetails == null) {
+      final until = _programmaticScrollUntil;
+      if (until != null && DateTime.now().isBefore(until)) return;
+    }
+    bar.applyScrollDelta(delta);
+  }
+
+  /// 「AppBar を隠してよい量」を今のスクロール位置から申告する。index 0 が
+  /// 画面に居る間は、先頭からスクロールした量までしか隠させない (それ以上
+  /// 隠すと AppBar の跡に index 0 の上余白が空白で見える)。
+  void _syncTopBarLimit() {
+    final bar = _topBar;
+    if (bar == null || !widget.isActive) return;
+    final h = _liveViewportHeight;
+    if (h <= 0) return;
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    var limit = bar.extent;
+    for (final p in positions) {
+      if (p.index == 0) {
+        // index 0 の上端 = 上余白の上端。先頭なら 0、スクロールした分だけ負
+        limit = -p.itemLeadingEdge * h;
+        break;
+      }
+    }
+    bar.setLimit(limit);
+  }
+
+  /// タイムライン上端に重ねる要素 (未読バッジ / 切断バナー) 用。AppBar に
+  /// 覆われている高さを購読し、その下端を基準に置けるようにする。
+  Widget _belowTopBar(Widget Function(double coveredPx) builder) {
+    final bar = _topBar;
+    if (bar == null) return builder(0);
+    return ValueListenableBuilder<double>(
+      valueListenable: bar.hidden,
+      builder: (_, hidden, _) => builder(bar.extent - hidden),
     );
   }
 
@@ -2472,6 +2654,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
     // `_restoreScrollAnchor` のクランプ判定用に、今回 SPL へ渡す itemCount を
     // 記録しておく (build 後も SPL の widget.itemCount はこの値のまま)。
     _lastBuiltItemCount = _items.length + (_loadingMore ? 1 : 0);
+    final topInset = _topInset;
 
     final Widget timelineList = RefreshIndicator(
       // 効果音 (フォアグラウンドのみ・既定 OFF) は手動プルの入口でだけ鳴らす。
@@ -2487,6 +2670,8 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
       notificationPredicate: _isHistoryPane
           ? (_) => false
           : defaultScrollNotificationPredicate,
+      // AppBar が重なっている時は、その下にインジケーターを出す
+      edgeOffset: _topInset,
       child: Stack(
         children: [
           NotificationListener<ScrollNotification>(
@@ -2535,7 +2720,17 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
                   );
                 }
                 if (content == null) return const SizedBox.shrink();
-                return wrapForTimelineLayout(ctx, content, timelineLayout);
+                final wrapped =
+                    wrapForTimelineLayout(ctx, content, timelineLayout);
+                // 重なっている AppBar のぶんの上余白 (AppBar が隠れれば
+                // 見える範囲になる)。`_topInset` の説明を参照。
+                if (i == 0 && topInset > 0) {
+                  return Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: wrapped,
+                  );
+                }
+                return wrapped;
               },
               separatorBuilder: (_, _) => timelineSeparator(timelineLayout),
               itemScrollController: _itemScrollController,
@@ -2546,32 +2741,32 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
           ),
           // ストリーミング切断バナー。`_anyStreamDisconnected` を個別購読
           // するので、接続状態の up/down でタイムライン本体は rebuild されない。
-          ValueListenableBuilder<bool>(
+          _belowTopBar((coveredPx) => ValueListenableBuilder<bool>(
             valueListenable: _anyStreamDisconnected,
             builder: (ctx, show, _) {
               if (!show) return const SizedBox.shrink();
-              return const Positioned(
-                top: 8,
+              return Positioned(
+                top: 8 + coveredPx,
                 left: 8,
                 right: 8,
-                child: Center(
+                child: const Center(
                   child: _StreamReconnectBanner(),
                 ),
               );
             },
-          ),
+          )),
           // 新着未読カウンター。引っ張って更新やストリーム受信で取得した投稿の
           // うち、まだ画面に出てきていないものの件数を上端に表示する。タップで
           // 一気に最上部までスクロールしてカウンターを 0 にする。
           //
           // `ValueListenableBuilder` で個別購読することで、件数の増減時に
           // タイムライン本体 (ScrollablePositionedList) は rebuild されない。
-          ValueListenableBuilder<int>(
+          _belowTopBar((coveredPx) => ValueListenableBuilder<int>(
             valueListenable: _unreadCount,
             builder: (ctx, count, _) {
               if (count == 0) return const SizedBox.shrink();
               return Positioned(
-                top: 8,
+                top: 8 + coveredPx,
                 left: 0,
                 right: 0,
                 child: Center(
@@ -2619,7 +2814,7 @@ class ColumnTimelineViewState extends ConsumerState<ColumnTimelineView>
                 ),
               );
             },
-          ),
+          )),
         ],
       ),
     );

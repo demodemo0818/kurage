@@ -22,9 +22,14 @@ v1.3.0 の次のリリースから AGP 9 に上げたことで、R8 の最適化
 
 `NotificationListener<ScrollNotification>.onNotification` は build/paint パイプラインの一部で呼ばれるため、その中で同期に Provider state を変更すると `debugFrameWasSentToEngine` アサートに引っかかる。スクロール由来の状態更新は `WidgetsBinding.instance.addPostFrameCallback` で次フレームに遅延させる必要がある。
 
-## AppBar 自動隠しは `AnimatedSize(child: AppBar)` では動かない
+## AppBar 自動隠しは「本文を resize する」方式では作れない (重ねて動かす)
 
-`AnimatedSize` は中間サイズで child を再 layout しようとするが、`AppBar` の最小高さ制約と衝突して大量の例外が出る。やるなら `Align(heightFactor: ...)` + `ClipRect` で「窓だけ動かす」方式か、もしくは `SliverAppBar(floating: true, snap: true)` だが、後者は `scrollable_positioned_list` を `CustomScrollView` + `SliverList` 系に置き換える必要がある。**過去にこの機能で挫折した経緯あり** — 簡単に思えるが、現状の TL 構造で素直には実装できないので注意。
+モバイルレイアウトの AppBar 自動隠し (設定 `hideAppBarOnScroll`、既定 OFF) は、**AppBar を本文の上に重ねて平行移動し、本文の高さは変えない**方式で実装してある ([auto_hide_top_bar.dart](../lib/widgets/auto_hide_top_bar.dart))。仕組みと不変条件は [timeline-internals.md](timeline-internals.md)「AppBar の自動隠し」。過去に一度挫折した機能で、以下は採れない:
+
+- **`AnimatedSize(child: AppBar)`**: 中間サイズで child を再 layout しようとして `AppBar` の最小高さ制約と衝突し、大量の例外が出る。
+- **本文を resize する方式全般** (`Align(heightFactor:)` + `ClipRect` で Scaffold の appBar 枠を縮めるなど): リストの viewport 高さが毎フレーム変わるので、(1) 指で動かした量 + AppBar の高さぶん中身が動いて指に追従しない、(2) `scrollable_positioned_list` の alignment は viewport 高さ比なので、アンカーで持っているスクロール位置がずれる。
+- **`SliverAppBar(floating: true)`**: `scrollable_positioned_list` を `CustomScrollView` + `SliverList` 系に置き換える必要がある (アンカー復元の仕組みを全部失う)。
+- **`ScrollablePositionedList.padding` で AppBar ぶんを空ける**: パッケージは上パディングを index 0 と同じ sliver に入れるため、`jumpTo` / 遠い `scrollTo` は「パディングの上端」、近い `scrollTo` と `itemLeadingEdge` は「item の上端」が基準になる。近い / 遠いは外から見えない内部のレイアウト状況で決まるので補正しきれない (遠くから先頭へ戻ると先頭の投稿が AppBar の裏に潜った)。上余白は index 0 の item 自体に持たせる。
 
 ## タブスワイプで通知ページに飛ぶ罠
 

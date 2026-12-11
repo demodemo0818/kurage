@@ -18,6 +18,7 @@ import 'announcements_page.dart';
 import 'column_settings_page.dart';
 import 'notifications_page.dart';
 import 'post_page.dart';
+import '../widgets/auto_hide_top_bar.dart';
 import '../widgets/column_header.dart';
 import '../widgets/timeline_view.dart';
 import '../widgets/user_avatar.dart';
@@ -51,6 +52,19 @@ class _MainPageState extends ConsumerState<MainPage>
   /// 乗らないため)。可変モードの溢れ時 / 固定モードの両方で使い回す
   /// (同時に 2 つの ScrollView へ attach されることはない)。
   final ScrollController _deckHScrollController = ScrollController();
+
+  /// モバイルレイアウトのカラムタブ (TabBar) の高さ。
+  static const double _tabBarHeight = 34;
+
+  /// モバイルレイアウトの AppBar をスクロール連動で隠すためのコントローラ
+  /// (設定 `hideAppBarOnScroll` が ON の時だけ使う)。
+  late final AutoHideTopBarController _topBar;
+
+  /// モバイルレイアウトの TabBarView を包む subtree のキー。AppBar 自動隠しの
+  /// ON / OFF で Scaffold 内の置き場所が変わっても (body 直下 ⇔ Stack の中)、
+  /// 配下の全カラムの State (スクロール位置 / SSE 購読) を保ったまま
+  /// 付け替えるため。
+  final GlobalKey _columnTabsKey = GlobalKey();
 
   /// j/k 用クロージャの登録先。dispose では `ref` が使えない (Riverpod が
   /// 'Cannot use "ref" after the widget was disposed' を throw する) ので
@@ -210,6 +224,10 @@ class _MainPageState extends ConsumerState<MainPage>
   @override
   void initState() {
     super.initState();
+    _topBar = AutoHideTopBarController(
+      vsync: this,
+      extent: kToolbarHeight + _tabBarHeight,
+    );
     _jumpNotifier = ref.read(timelineJumpProvider.notifier);
     // 初期化時にリスト名をプリロード。デフォルトカラムの自動生成は行わず、
     // カラム未設定時はオンボーディング画面でユーザーに明示的に作らせる。
@@ -296,6 +314,7 @@ class _MainPageState extends ConsumerState<MainPage>
     }
     _tabController?.dispose();
     _deckHScrollController.dispose();
+    _topBar.dispose();
     super.dispose();
   }
 
@@ -362,6 +381,10 @@ class _MainPageState extends ConsumerState<MainPage>
         initialIndex: initialIndex,
       );
 
+      // カラム構成が変わったので AppBar は出し直す (build 中なので実際の
+      // 反映はコントローラ側で次フレームに回る)。
+      _topBar.collapseLimit();
+
       // キーも再生成
       _keys = List.generate(
         columns.length,
@@ -375,6 +398,10 @@ class _MainPageState extends ConsumerState<MainPage>
       //     setTabIndex を呼ぶと、カラム切替が通知タブ等への遷移として
       //     扱われてしまうので絶対に書き込まない。
       _tabController!.addListener(() {
+        // 表示するカラムが変わる: AppBar を出し直す。新しく表示される
+        // カラムのタイムラインが、自分のスクロール位置に応じて改めて
+        // 「隠してよい量」を申告する。
+        _topBar.collapseLimit();
         if (!_tabController!.indexIsChanging) {
           if (mounted) {
             setState(() {});
@@ -682,9 +709,22 @@ class _MainPageState extends ConsumerState<MainPage>
       );
     }
 
-    // ===== モバイル (narrow) レイアウト (従来通り) =====
-    return Scaffold(
-      appBar: AppBar(
+    // ===== モバイル (narrow) レイアウト =====
+    // AppBar 自動隠し (設定で opt-in): ON の時は AppBar を Scaffold の appBar
+    // 枠に置かず、本文 (TabBarView) の上に重ねてスクロール量ぶん上へずらす。
+    // 本文の高さは変えず、各カラムのリストの先頭に AppBar ぶんの上余白を
+    // 持たせる (ColumnTimelineView.topBar)。OFF の時は従来どおりの構造。
+    final autoHideAppBar =
+        ref.watch(settingsProvider.select((s) => s.hideAppBarOnScroll));
+    final topBar = autoHideAppBar ? _topBar : null;
+    final topInset = topBar?.extent ?? 0;
+
+    final PreferredSizeWidget columnAppBar = AppBar(
+        // 自動隠しの時はステータスバーぶんの余白を Scaffold 側の空 AppBar が
+        // 持つので、こちらは持たない。
+        primary: !autoHideAppBar,
+        // 重ねる時の高さ (_topBar.extent) と必ず一致させる
+        toolbarHeight: kToolbarHeight,
         title: _buildAppBarTitle(columns),
         actions: [
           // サーバからのお知らせ。未読数を small badge で重ねる。
@@ -791,7 +831,7 @@ class _MainPageState extends ConsumerState<MainPage>
                 // PreferredSize で外側から強制的に高さを 34px (Tab 32 + indicator 2)
                 // に上書きしてタイムライン領域を広げる。
                 : PreferredSize(
-                  preferredSize: const Size.fromHeight(34),
+                  preferredSize: const Size.fromHeight(_tabBarHeight),
                   child: TabBar(
                   controller: _tabController,
                   isScrollable: true,
@@ -847,22 +887,11 @@ class _MainPageState extends ConsumerState<MainPage>
                   },
                 ),
                 ),
-      ),
-      body:
-          isDesktop
-              ? Row(
-                children: List.generate(columns.length, (i) {
-                  // デスクトップは複数カラム同時表示なので全部 active
-                  return Expanded(
-                    child: ColumnTimelineView(
-                      key: _keys[i],
-                      column: columns[i],
-                      isActive: true,
-                    ),
-                  );
-                }),
-              )
-              : TabBarView(
+      );
+
+    final Widget columnTabs = KeyedSubtree(
+      key: _columnTabsKey,
+      child: TabBarView(
                 controller: _tabController,
                 // ColumnTimelineView は AutomaticKeepAliveClientMixin で
                 // opt-in しているので、TabBarView が自動的に KeepAlive を
@@ -877,18 +906,56 @@ class _MainPageState extends ConsumerState<MainPage>
                   if (isNotificationColumn(columns[i])) {
                     // isActive で「このタブが表示中か」を伝える。表示中だけ
                     // 通知タブ同様に既読扱いにしてナビ未読バッジを抑制する。
-                    return NotificationsPage(
-                      embedded: true,
-                      isActive: i == _tabController!.index,
+                    //
+                    // 通知カラムは AppBar を隠さない (隠してよい量を申告する
+                    // タイムラインが無いので常に表示)。重なる AppBar のぶんは
+                    // 余白で避ける。自動隠し OFF でも Padding は残して
+                    // ツリーの形を変えない (State を作り直させない)。
+                    return Padding(
+                      padding: EdgeInsets.only(top: topInset),
+                      child: NotificationsPage(
+                        embedded: true,
+                        isActive: i == _tabController!.index,
+                      ),
                     );
                   }
                   return ColumnTimelineView(
                     key: _keys[i],
                     column: columns[i],
                     isActive: i == _tabController!.index,
+                    topBar: topBar,
                   );
                 }),
               ),
+    );
+
+    return Scaffold(
+      // 自動隠しの時は、ステータスバーの領域 (背景色とアイコンの明暗) だけを
+      // 受け持つ高さ 0 の AppBar を置く。本体の AppBar が上へ逃げても、
+      // ここは常に AppBar と同じ色で塗られたまま残る。
+      appBar: autoHideAppBar
+          ? AppBar(toolbarHeight: 0, automaticallyImplyLeading: false)
+          : columnAppBar,
+      body: topBar == null
+          ? columnTabs
+          : AutoHideTopBarLayout(
+              controller: topBar,
+              bar: columnAppBar,
+              // カラムの横スワイプ (TabBarView の PageView 自身のスクロール)
+              // が始まったら AppBar を出す。隣のカラムは別のスクロール位置に
+              // いるので、切替の途中で隠れたままにしない。
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (n.depth == 0 &&
+                      n.metrics.axis == Axis.horizontal &&
+                      n is ScrollUpdateNotification) {
+                    topBar.show();
+                  }
+                  return false;
+                },
+                child: columnTabs,
+              ),
+            ),
       floatingActionButton: FloatingActionButton(
         // PostPage 等が持つ default タグ FAB と遷移アニメ中に衝突して
         // 「multiple heroes share the same tag」で落ちるため一意タグを付与。

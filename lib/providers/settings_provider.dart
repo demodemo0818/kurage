@@ -111,6 +111,10 @@ class Settings {
   /// 追加: 投稿の via (投稿元アプリ名) 表示
   final bool showVia;
 
+  /// 追加: モバイルレイアウトで、タイムラインを下へスクロールしている間
+  /// AppBar (タイトル + カラムタブ) を隠す。既定 OFF。
+  final bool hideAppBarOnScroll;
+
   /// 追加: ワイド幅 (デスクトップ) で投稿ペインを常時固定表示するか。
   /// TweetDeck 風に、タイムライン横に投稿欄を出しっぱなしにする。OFF なら
   /// 投稿ボタンでスライド開閉する。ナロー幅では無視 (常にフルスクリーン投稿)。
@@ -224,6 +228,7 @@ class Settings {
     required this.confirmUnfavourite,
     required this.confirmUnbookmark,
     required this.showVia,
+    required this.hideAppBarOnScroll,
     required this.composePaneFixed,
     required this.appLockEnabled,
     required this.appLockBiometric,
@@ -282,6 +287,7 @@ class Settings {
     bool? confirmUnfavourite,
     bool? confirmUnbookmark,
     bool? showVia,
+    bool? hideAppBarOnScroll,
     bool? composePaneFixed,
     bool? appLockEnabled,
     bool? appLockBiometric,
@@ -339,6 +345,7 @@ class Settings {
       confirmUnfavourite: confirmUnfavourite ?? this.confirmUnfavourite,
       confirmUnbookmark: confirmUnbookmark ?? this.confirmUnbookmark,
       showVia: showVia ?? this.showVia,
+      hideAppBarOnScroll: hideAppBarOnScroll ?? this.hideAppBarOnScroll,
       composePaneFixed: composePaneFixed ?? this.composePaneFixed,
       appLockEnabled: appLockEnabled ?? this.appLockEnabled,
       appLockBiometric: appLockBiometric ?? this.appLockBiometric,
@@ -401,6 +408,7 @@ class Settings {
         'confirmUnfavourite': confirmUnfavourite,
         'confirmUnbookmark': confirmUnbookmark,
         'showVia': showVia,
+        'hideAppBarOnScroll': hideAppBarOnScroll,
         'composePaneFixed': composePaneFixed,
         'appLockEnabled': appLockEnabled,
         'appLockBiometric': appLockBiometric,
@@ -464,6 +472,7 @@ class Settings {
         confirmUnbookmark: m['confirmUnbookmark'] as bool? ??
             (m['confirmBookmark'] as bool? ?? false),
         showVia: m['showVia'] as bool? ?? false,
+        hideAppBarOnScroll: m['hideAppBarOnScroll'] as bool? ?? false,
         composePaneFixed: m['composePaneFixed'] as bool? ?? false,
         appLockEnabled: m['appLockEnabled'] as bool? ?? false,
         appLockBiometric: m['appLockBiometric'] as bool? ?? true,
@@ -532,6 +541,7 @@ class SettingsNotifier extends StateNotifier<Settings> {
           confirmUnfavourite: true,
           confirmUnbookmark: true,
           showVia: false,
+          hideAppBarOnScroll: false,
           composePaneFixed: false, // ワイド時の既定はスライド開閉 (固定しない)
           appLockEnabled: false, // デフォルト OFF (オプション機能)
           appLockBiometric: true, // 有効化時、端末対応していれば既定で生体使用
@@ -756,6 +766,12 @@ class SettingsNotifier extends StateNotifier<Settings> {
   /// 追加: via 表示
   Future<void> setShowVia(bool v) async {
     state = state.copyWith(showVia: v);
+    await _save();
+  }
+
+  /// 追加: スクロール中に AppBar を隠す (モバイルレイアウト)
+  Future<void> setHideAppBarOnScroll(bool v) async {
+    state = state.copyWith(hideAppBarOnScroll: v);
     await _save();
   }
 

@@ -710,6 +710,8 @@
   "appearanceShowReactionCountsSubtitle": "Show the number of boosts and favourites",
   "appearanceShowViaTitle": "Show the posting app",
   "appearanceShowViaSubtitle": "Show the client a post was made with (only when the author discloses it)",
+  "appearanceHideAppBarOnScrollTitle": "Hide the top bar while scrolling",
+  "appearanceHideAppBarOnScrollSubtitle": "Hide the title and column tabs while scrolling down to show more of the timeline (phone layout only)",
   "appearanceSectionNotifications": "Notification display",
   "appearanceGroupNotifTitle": "Group notifications",
   "appearanceGroupNotifSubtitle": "Combine multiple reactions to the same post into \"X and N others…\" (Mastodon 4.3+)",

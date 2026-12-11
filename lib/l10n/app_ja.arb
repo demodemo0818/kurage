@@ -1289,6 +1289,8 @@
   "appearanceShowReactionCountsSubtitle": "ブーストやお気に入りの数を表示",
   "appearanceShowViaTitle": "投稿元アプリを表示",
   "appearanceShowViaSubtitle": "投稿元クライアント名を表示 (投稿者が開示している場合のみ)",
+  "appearanceHideAppBarOnScrollTitle": "スクロール中は上部バーを隠す",
+  "appearanceHideAppBarOnScrollSubtitle": "下へスクロールしている間、タイトルとカラムタブを隠して表示領域を広げる (スマホ表示のみ)",
   "appearanceSectionNotifications": "通知表示",
   "appearanceGroupNotifTitle": "通知をグルーピング表示",
   "appearanceGroupNotifSubtitle": "同じ投稿への複数リアクションを「○○さん 他N人が…」とまとめます (Mastodon 4.3+)",
