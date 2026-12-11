@@ -119,9 +119,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
   /// true (従来挙動)。4.6 未満ではコレクションタブ・作成導線・DM トグルを隠す。
   bool _supportsV46Features = true;
 
-  /// 自分自身のプロフィールを開いているか (DM 表示トグルを出す条件)。
+  /// 自分自身のプロフィールを開いているか (DM 表示トグルや編集ボタンを出す条件)。
+  /// 「別のアカウントから開く」では targetAccountId を落として username だけで
+  /// 開くことがあるので、targetAccountId == null だけでは自分扱いにしない。
   bool get _isOwnProfile =>
-      widget.targetAccountId == null || _account?.id == widget.user.id;
+      (widget.targetAccountId == null && widget.targetUsername == null) ||
+      _account?.id == widget.user.id;
+
+  /// 表示対象の **このインスタンス上での** アカウント ID。解決済みの `_account`
+  /// を優先する (widget.targetAccountId は別インスタンスの ID のことがある)。
+  String get _targetId =>
+      _account?.id ?? widget.targetAccountId ?? widget.user.id;
 
   // ── 相手サーバー公開ビュー (「相手サーバーから最新を読み込む」) ──
   // リモートアカウントを自インスタンス経由で見ると連合スナップショットの
@@ -338,31 +346,36 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
   }
 
   /// `targetUsername` (+ `targetInstanceUrl`) を `acct` 形式に組み立てて
-  /// `searchAccounts` で解決する。同一インスタンスならローカル名のまま、
-  /// 別インスタンスなら `user@host` 形式にする。本文中のメンションタップ
-  /// (`html_parser._navigateToProfile`) や、ID で fetch に失敗したときの
-  /// fallback で使う。見つからなければ例外を投げる。
+  /// `resolveAccountByAcct` で **完全一致で** 解決する。同一インスタンスなら
+  /// ローカル名のまま、別インスタンスなら `user@host` 形式にする。本文中の
+  /// メンションタップ (`html_parser._navigateToProfile`) や、ID で fetch に
+  /// 失敗したときの fallback、「別のアカウントから開く」で使う。見つからなければ
+  /// 例外を投げる。
+  ///
+  /// 注: search の先頭を採ると、ドメイン無しの `user` で同名の別サーバーの
+  /// ユーザーを拾う (fedibird のアカウントで `user@fedibird.com` を開くと
+  /// `user@vivaldi.net` が開いた) ので search 直叩きに戻さない。
   Future<Account> _resolveByUsername(AuthAccount auth) async {
     final username = widget.targetUsername!;
     final instanceUrl = widget.targetInstanceUrl;
-    final fullAcct = (instanceUrl == null || instanceUrl == auth.instanceUrl)
+    final fullAcct = (instanceUrl == null ||
+            Uri.parse(instanceUrl).host.toLowerCase() ==
+                Uri.parse(auth.instanceUrl).host.toLowerCase())
         ? username
         : '$username@${Uri.parse(instanceUrl).host}';
 
-    debugPrint('Searching for user: $fullAcct');
+    debugPrint('Resolving user: $fullAcct');
 
-    final searchResults = await searchAccounts(
+    final found = await resolveAccountByAcct(
       instanceUrl: auth.instanceUrl,
       accessToken: auth.accessToken,
-      query: fullAcct,
-      limit: 1,
+      acct: fullAcct,
     );
-
-    if (searchResults.isEmpty) {
+    if (found == null) {
       throw Exception(l10n.profUserNotFound(fullAcct));
     }
-    debugPrint('Found user via search: ${searchResults.first.acct}');
-    return searchResults.first;
+    debugPrint('Resolved user: ${found.acct}');
+    return found;
   }
 
   Future<void> _reloadAll() async {
@@ -646,7 +659,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
     setState(() => _loadingMore = true);
     try {
       final auth = widget.user;
-      final targetId = widget.targetAccountId ?? widget.user.id;
+      final targetId = _targetId;
       final older = await fetchAccountStatuses(
         instanceUrl: auth.instanceUrl,
         accessToken: auth.accessToken,
@@ -702,7 +715,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
     setState(() => _loadingMore = true);
     try {
       final auth = widget.user;
-      final targetId = widget.targetAccountId ?? widget.user.id;
+      final targetId = _targetId;
       final older = await fetchAccountStatuses(
         instanceUrl: auth.instanceUrl,
         accessToken: auth.accessToken,
@@ -880,12 +893,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
         ? await unfollowAccount(
             instanceUrl: auth.instanceUrl,
             accessToken: auth.accessToken,
-            accountId: widget.targetAccountId ?? widget.user.id,
+            accountId: _targetId,
           )
         : await followAccount(
             instanceUrl: auth.instanceUrl,
             accessToken: auth.accessToken,
-            accountId: widget.targetAccountId ?? widget.user.id,
+            accountId: _targetId,
             notify: _rel!.notifications,
           );
       if (!mounted) return;
@@ -998,7 +1011,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
       final updated = await followAccount(
         instanceUrl: auth.instanceUrl,
         accessToken: auth.accessToken,
-        accountId: widget.targetAccountId ?? widget.user.id,
+        accountId: _targetId,
         notify: !isNotifying,
       );
       setState(() => _rel = updated);
@@ -1660,7 +1673,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
         title: _buildAccountSwitcher(),
         actions: [
           // 自分のプロフィールの場合は編集ボタンを表示
-          if (widget.targetAccountId == null || acct.id == widget.user.id) ...[
+          if (_isOwnProfile) ...[
             IconButton(
               icon: const Icon(Icons.edit),
               tooltip: context.l10n.profEditTooltip,
@@ -1897,8 +1910,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                 child: _buildAccountList(
                   _followers,
                   context.l10n.profTabFollowers,
-                  allowRemoveFromFollowers: widget.targetAccountId == null ||
-                      _account?.id == widget.user.id,
+                  allowRemoveFromFollowers: _isOwnProfile,
                   hasMore: _hasMoreFollowers,
                 ),
               ),
@@ -1908,8 +1920,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                   child: _CollectionsTab(
                     user: widget.user,
                     accountId: acct.id,
-                    isSelf: widget.targetAccountId == null ||
-                        acct.id == widget.user.id,
+                    isSelf: _isOwnProfile,
                   ),
                 ),
             ],
@@ -3039,7 +3050,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
       MaterialPageRoute(
         builder: (_) => ProfilePage(
           user: newAccount, // 操作用アカウント
-          targetAccountId: widget.targetAccountId,
+          // ID はインスタンスごとに別物。別インスタンスのアカウントにそのまま
+          // 渡すと 404 ならまだしも、たまたま同じ ID の別人を引きうるので、
+          // username で引ける時は同一インスタンス間に限って引き継ぐ。
+          targetAccountId: (username == null ||
+                  newAccount.instanceUrl == widget.user.instanceUrl)
+              ? widget.targetAccountId
+              : null,
           targetUsername: username,
           targetInstanceUrl: instanceUrl,
         ),

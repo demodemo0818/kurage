@@ -4438,3 +4438,55 @@ Future<void> updateDefaultPostVisibility({
     defaultSensitive: cached?.defaultSensitive ?? false,
   );
 }
+/// acct (`user` / `user@host`) を [instanceUrl] 上のアカウントに **完全一致で**
+/// 解決する。見つからなければ null。
+///
+/// `/api/v2/search` はあいまい検索なので、ドメイン無しの `user` を投げると
+/// 同名の別サーバーのユーザー (例: `user@other.example`) が先頭に来ることがある。
+/// 先頭を盲信すると「別のアカウントから開く」で別人のプロフィールが開くため、
+/// まず `/api/v1/accounts/lookup` (完全一致・サーバーが既知のアカウントのみ) を
+/// 試し、ダメなら search 結果から acct が一致するものだけを採る。
+///
+/// [instanceUrl] 自身のドメインが付いた acct (`user@<自ホスト>`) はローカル名
+/// として扱う (Mastodon はローカルユーザーの acct をドメイン無しで返す)。
+/// search で完全一致が無い場合、ドメイン付きのクエリに限り先頭を返す。
+/// WEB_DOMAIN ≠ LOCAL_DOMAIN のサーバー (`user@social.vivaldi.net` で引くと
+/// acct は `user@vivaldi.net` で返る) を webfinger 解決結果として拾うため。
+Future<Account?> resolveAccountByAcct({
+  required String instanceUrl,
+  required String accessToken,
+  required String acct,
+}) async {
+  var query = acct.startsWith('@') ? acct.substring(1) : acct;
+  final localHost = Uri.parse(instanceUrl).host.toLowerCase();
+  final at = query.indexOf('@');
+  if (at >= 0 && query.substring(at + 1).toLowerCase() == localHost) {
+    query = query.substring(0, at);
+  }
+  final isRemote = query.contains('@');
+
+  try {
+    return await lookupAccount(
+      instanceUrl: instanceUrl,
+      accessToken: accessToken,
+      acct: query,
+    );
+  } catch (e) {
+    // lookup 非対応 / 未知のリモートアカウント (lookup は webfinger しない)
+    // は search (resolve=true) に回す。
+    debugPrint('lookupAccount($query) failed, fallback to search: $e');
+  }
+
+  final results = await searchAccounts(
+    instanceUrl: instanceUrl,
+    accessToken: accessToken,
+    query: query,
+    limit: 5,
+  );
+  final normalized = query.toLowerCase();
+  for (final a in results) {
+    if (a.acct.toLowerCase() == normalized) return a;
+  }
+  if (isRemote && results.isNotEmpty) return results.first;
+  return null;
+}
