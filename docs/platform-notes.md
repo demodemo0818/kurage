@@ -30,3 +30,15 @@
 - 実行時は [main.dart](../lib/main.dart) が `firebaseSupported = kIsWeb || android` で Windows の Firebase 初期化を skip するので起動する。**Windows ではプッシュ通知 (FCM) / Crashlytics / Analytics は無効** (Firebase は Android/Web のみ対象の設計)。
 - **動画再生**: 公式 `video_player` は Windows 未対応のため、[video_player_win](https://pub.dev/packages/video_player_win) (Windows 標準 Media Foundation ベースの federated 実装) を pubspec に追加して対応している。依存に入れるだけで `VideoPlayerController` がそのまま動く。なお mp4 未変換の GIF gifv (Misskey 等) はどのプラットフォームでも動画プレイヤーで再生できないため画像デコーダ経路で再生 ([full_screen_image_page.dart](../lib/pages/full_screen_image_page.dart) `_buildPage`)。Linux は video_player 実装が無く動画再生不可のまま (gifv のみ `remote_url` の元 GIF に画像フォールバック)。
 - **配布**: テスター向けは `tool\package_windows.ps1` で release ビルド + VC++ ランタイム同梱の zip (`dist\kurage-vX.Y.Z[-pre]-windows.zip`) を生成する (ポータブル/未署名)。exe 名・ウィンドウタイトル・アイコンは Kurage ブランド化済み ([windows/CMakeLists.txt](../windows/CMakeLists.txt) `BINARY_NAME=kurage`、[windows/runner/Runner.rc](../windows/runner/Runner.rc)、`app_icon.ico` は [tool/gen_windows_icon.dart](../tool/gen_windows_icon.dart) で生成)。詳細は [RELEASING.md](../RELEASING.md)「Windows 配布」。
+
+## Linux (デスクトップ)
+
+**未配布・動作確認段階** (2026-12 に初めてビルドを通した。x64 のみ)。
+
+- **ビルドは GitHub Actions で行う** ([build-linux.yml](../.github/workflows/build-linux.yml))。Flutter のデスクトップビルドはクロスコンパイル不可で、Mac / Windows では `"build linux" only supported on Linux hosts.` で止まる。`linux/` かワークフロー自体を触った push、または手動実行 (workflow_dispatch) で走り、`kurage-vX.Y.Z-linux-x64.tar.gz` が artifact (`linux-tarball`) に残る。取得は `gh run download <run-id> -n linux-tarball`。
+- **ビルドに必要な apt パッケージ**はワークフローの `Install Linux build dependencies` が正。Flutter 必須分 (clang / cmake / ninja-build / pkg-config / libgtk-3-dev / liblzma-dev) に加え、プラグインが要求する `libsecret-1-dev` (flutter_secure_storage_linux)、`libgstreamer1.0-dev` + `libgstreamer-plugins-base1.0-dev` (audioplayers_linux)、`libcurl4-openssl-dev` (sentry_flutter) が要る。プラグインを足して CMake が `pkg_check_modules` / `find_package` で落ちたらここに追加する。
+- **実行環境**: ランナーを `ubuntu-24.04` に固定しているので、成果物は glibc がそれ以降の環境 (Ubuntu 24.04+) で動く。実行時に要るのは GTK 3 / libsecret / GStreamer / libcurl の実行時ライブラリで、Ubuntu Desktop なら標準で入っている。tar.gz を展開して `./kurage` を実行するだけ (インストール不要。`.desktop` ファイルやアイコンは未整備)。
+- **`crashpad_handler` の実行権限**: sentry_flutter が同梱するこのファイルは実行ファイルだが、Flutter テンプレートの `install(FILES ...)` は 644 で置く。[linux/CMakeLists.txt](../linux/CMakeLists.txt) でこれだけ `install(PROGRAMS ...)` にしている (外すと起動時に `posix_spawn ... crashpad_handler: Permission denied` が出てネイティブクラッシュを収集できない。アプリ自体は起動する)。同じ理由で、配布物は zip ではなく tar.gz にまとめる (upload-artifact の zip は実行権限を落とす)。
+- **データの置き場所**: SharedPreferences と Google Fonts のキャッシュは `~/.local/share/kurage/`、タイムラインキャッシュ (Hive の `timelinecache.hive`) は Windows と同じく `getApplicationDocumentsDirectory` 直下 = `~/Documents` (日本語環境では `~/ドキュメント`) に作られる。
+- **Windows と同じ扱いのもの**: Firebase (FCM プッシュ / Crashlytics / Analytics) は無効で、エラー収集は Sentry。OAuth はループバック redirect 方式 (client_name = `Kurage for mastodon (Linux)`)。
+- **動画再生は不可** (`video_player` の Linux 実装が無い。gifv のみ元 GIF に画像フォールバック)。`lib/libdartjni.so` が `libjvm.so` を要求するが、Android 用プラグインの依存で Linux では読み込まれないため無害。

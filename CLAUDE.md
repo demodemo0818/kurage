@@ -155,6 +155,7 @@ Firebase Cloud Messaging + 自前の Cloudflare Worker リレー経由で動作�
 - **Android**: debug ビルドは `jp.demo2.kurage.debug` の別アプリとして release 版と端末上で共存する (OAuth redirect scheme も `kDebugMode` で分岐)。**debug ビルドでは FCM トークン取得が実行時に失敗** する (google-services.json の debug エントリは Firebase Console 未登録のダミー)。`MainActivity.kt` は `FlutterFragmentActivity` 継承必須 (local_auth 要件)。アプリアイコン元画像を差し替えたらアダプティブアイコン用 foreground 画像の再生成も必要。
 - **Web**: `web/auth/callback.html` をアセットに含む (OAuth ポップアップの postMessage 受け)。
 - **Windows**: ビルドには VS2022 + C++ ワークロード + ATL + NuGet ソース設定が必要 (新しい PC でのセットアップは docs/platform-notes.md を必ず読む)。**Windows では Firebase (FCM プッシュ / Crashlytics / Analytics) は無効**。配布 zip は `tool\package_windows.ps1` で生成 (詳細は [RELEASING.md](RELEASING.md))。
+- **Linux**: 未配布・動作確認段階。**開発機ではビルドできない** (クロスコンパイル不可) ので GitHub Actions の `build-linux.yml` で tar.gz を作る。Firebase 無効・OAuth はループバック方式で Windows と同じ扱い、動画再生は不可。
 
 ## 開発時の留意点
 
