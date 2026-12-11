@@ -33,9 +33,9 @@
 
 ## Linux (デスクトップ)
 
-**未配布・動作確認段階** (2026-12 に初めてビルドを通した。x64 のみ)。
+**試験的に配布** (2026-12 に初めてビルドを通し、Ubuntu 24.04 でログインまで動作確認。x64 のみ)。
 
-- **ビルドは GitHub Actions で行う** ([build-linux.yml](../.github/workflows/build-linux.yml))。Flutter のデスクトップビルドはクロスコンパイル不可で、Mac / Windows では `"build linux" only supported on Linux hosts.` で止まる。`linux/` かワークフロー自体を触った push、または手動実行 (workflow_dispatch) で走り、`kurage-vX.Y.Z-linux-x64.tar.gz` が artifact (`linux-tarball`) に残る。取得は `gh run download <run-id> -n linux-tarball`。
+- **ビルドは GitHub Actions で行う** ([build-linux.yml](../.github/workflows/build-linux.yml))。Flutter のデスクトップビルドはクロスコンパイル不可で、Mac / Windows では `"build linux" only supported on Linux hosts.` で止まる。`v*` タグの push で `kurage-vX.Y.Z-linux-x64.tar.gz` を GitHub Release に添付する (仕組みは [RELEASING.md](../RELEASING.md)「Linux 配布」)。`linux/` かワークフロー自体を触ったブランチ push と手動実行 (workflow_dispatch) でも走り、その場合は artifact (`linux-tarball`) に残るだけ。取得は `gh run download <run-id> -n linux-tarball`。
 - **ビルドに必要な apt パッケージ**はワークフローの `Install Linux build dependencies` が正。Flutter 必須分 (clang / cmake / ninja-build / pkg-config / libgtk-3-dev / liblzma-dev) に加え、プラグインが要求する `libsecret-1-dev` (flutter_secure_storage_linux)、`libgstreamer1.0-dev` + `libgstreamer-plugins-base1.0-dev` (audioplayers_linux)、`libcurl4-openssl-dev` (sentry_flutter) が要る。プラグインを足して CMake が `pkg_check_modules` / `find_package` で落ちたらここに追加する。
 - **実行環境**: ランナーを `ubuntu-24.04` に固定しているので、成果物は glibc がそれ以降の環境 (Ubuntu 24.04+) で動く。実行時に要るのは GTK 3 / libsecret / GStreamer / libcurl の実行時ライブラリで、Ubuntu Desktop なら標準で入っている。tar.gz を展開して `./kurage` を実行するだけ (インストール不要。`.desktop` ファイルやアイコンは未整備)。
 - **`crashpad_handler` の実行権限**: sentry_flutter が同梱するこのファイルは実行ファイルだが、Flutter テンプレートの `install(FILES ...)` は 644 で置く。[linux/CMakeLists.txt](../linux/CMakeLists.txt) でこれだけ `install(PROGRAMS ...)` にしている (外すと起動時に `posix_spawn ... crashpad_handler: Permission denied` が出てネイティブクラッシュを収集できない。アプリ自体は起動する)。同じ理由で、配布物は zip ではなく tar.gz にまとめる (upload-artifact の zip は実行権限を落とす)。

@@ -1,16 +1,19 @@
 name: Build (Linux)
 
-# Linux デスクトップ版 (x64) をビルドし、tar.gz を artifact に保存する。
+# Linux デスクトップ版 (x64) をビルドして tar.gz にまとめる。
 # Flutter のデスクトップビルドはクロスコンパイル不可で Linux ホストが必須のため、
-# 開発機 (Mac / Windows) では作れない。現状は動作確認用で、GitHub Release には
-# 添付しない (配布を始める時は release-windows.yml と同様にタグ push へ広げる)。
+# 開発機 (Mac / Windows) では作れない。
 #
-# push は Linux ランナー周り (linux/ とこのファイル) を触った時だけ走らせる。
-# `branches` を指定しているのは、タグ push では paths フィルタが評価されず
-# 全タグで走ってしまうのを避けるため。
+# - v* タグの push: ビルドして GitHub Release に添付する (Release 自体は
+#   release-windows.yml が作る。下の release ジョブ参照)。
+# - linux/ とこのファイルを触ったブランチ push / workflow_dispatch: ビルド確認用。
+#   Release には触らず artifact に保存するだけ。
+#
+# タグ push では paths フィルタが評価されないので、`tags` を書けば全 v* タグで走る。
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
     paths:
       - "linux/**"
       - ".github/workflows/build-linux.yml"
@@ -87,3 +90,39 @@ jobs:
           name: linux-tarball
           path: dist/*-linux-x64.tar.gz
           if-no-files-found: error
+
+  # タグ push の時だけ、tar.gz を GitHub Release に添付する。
+  #
+  # Release を作るのは release-windows.yml の役目 (リリースノート本文と Discord
+  # 通知もそちら)。Linux のビルドは 4 分ほどで終わり Windows (10〜20 分) より
+  # 先に終わるので、ここで Release を作ってしまうと「Windows の成果物が無い
+  # Release」が一時的に公開される。それを避けるため、Release が現れるまで待って
+  # から添付する。Windows 側が失敗して Release が現れなかった場合だけ、Linux の
+  # 成果物を失わないよう自分で作る (その後 Windows を再実行すれば、既存 Release
+  # への添付になる)。
+  release:
+    name: Attach to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: linux-tarball
+    runs-on: ubuntu-24.04
+    # 待ち時間の上限 (45 分) + 余裕。release-windows.yml の timeout (40 分) より長くする。
+    timeout-minutes: 55
+    permissions:
+      contents: write
+
+    steps:
+      # リリースノート (release_notes/<tag>.md) を読むため。
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download tar.gz
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-tarball
+          path: dist
+
+      - name: Wait for the Release and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: bash tool/attach_linux_release.sh

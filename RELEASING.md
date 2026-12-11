@@ -338,6 +338,31 @@ windows ランナーで `tool/package_windows.ps1` を実行し、生成した z
 - 将来コード署名証明書を導入する場合は、ビルド後の `kurage.exe` に `signtool sign`
   を挟む (この zip フローの手順 2 と 3 の間)。
 
+## Linux 配布 (tar.gz、試験的)
+
+Linux 版 (x64) は **tar.gz** (展開して `./kurage` を実行) で配布する。インストーラーや
+`.desktop` ファイルは無い。バージョンは Android / Windows と同じ `pubspec.yaml` から取る。
+
+- **ビルドは GitHub Actions のみ**。Flutter のデスクトップビルドはクロスコンパイル
+  不可で、開発機 (Mac / Windows) では作れない。`v*` タグを push すると
+  [.github/workflows/build-linux.yml](.github/workflows/build-linux.yml) が
+  `ubuntu-24.04` ランナーでビルドし、`kurage-vX.Y.Z[-PRERELEASE]-linux-x64.tar.gz` を
+  GitHub Release に添付する。
+- **Release は作らず、添付するだけ**。Release の作成 (リリースノート本文・Discord
+  通知) は Windows 側のワークフローの役目。Linux のビルドは 4 分ほどで先に終わるので、
+  [tool/attach_linux_release.sh](tool/attach_linux_release.sh) が Release の出現を
+  最大 45 分待ってから添付する (先に作ると Windows の成果物が無い Release が一時的に
+  公開されてしまうため)。待っても現れなかった場合 (Windows のビルド失敗) だけ Linux 側で
+  Release を作る。その後 Windows を再実行すれば既存 Release への添付になる。
+- **確認**: `gh run list --workflow build-linux.yml --limit 3` でビルド成否、
+  `gh release view v<版>` で `-linux-x64.tar.gz` の添付を見る。添付だけやり直す時は
+  `gh run rerun <id>`。
+- **動作環境**: ランナーの glibc 以降が必要なので Ubuntu 24.04 以降。必要なビルド
+  パッケージや既知の制限 (動画再生不可など) は
+  [docs/platform-notes.md](docs/platform-notes.md)「Linux」参照。
+- `linux/` かワークフロー自体を触ったブランチ push と workflow_dispatch でも走るが、
+  その場合は Release に触らず artifact (`linux-tarball`) に保存するだけ。
+
 ## リリースノート
 
 リリースごとに **`release_notes/vX.Y.Z[-PRERELEASE].md`** をリポジトリに保存する
@@ -352,8 +377,8 @@ windows ランナーで `tool/package_windows.ps1` を実行し、生成した z
   「✨ 新機能 / 🛠 改善・修正 / 📝 既知の注意点」等のカテゴリに整理。
 - 元ネタは `git log <前回タグ>..HEAD`。ただし **前回タグをビルドしたが一般公開せず
   スキップした場合は、最後に公開したバージョンまで遡って全部込みで書く**。
-- 冒頭付近に配布先 (Android: Google Play / Windows: GitHub Releases の Assets /
-  Web: https://kurage.demo2.jp) が分かる記述を置く。Windows は未署名なので初回
+- 冒頭付近に配布先 (Android: Google Play / Windows・Linux: GitHub Releases の Assets /
+  Web: https://kurage.demo2.jp) が分かる記述を置く。Linux は試験的である旨を添える。Windows は未署名なので初回
   SmartScreen 回避手順 (「詳細情報」→「実行」) を添える。
 - 既定 OFF の新機能は「設定でオンにする必要がある」ことを書く。
 - バグ報告・要望の導線は GitHub Issues。

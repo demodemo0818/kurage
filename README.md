@@ -5,11 +5,12 @@
 # Kurage
 
 Flutter 製の Mastodon クライアントです。
-Android / Web / Windows を中心に、iOS / macOS / Linux もビルドできます。
+Android / Web / Windows を中心に、Linux (試験的) にも対応しています。iOS / macOS もビルドできます。
 
 > **English**: [README.en.md](README.en.md) — Kurage is a Mastodon client
 > built with Flutter, with a switchable English / Japanese UI. It runs on
-> Android, Web and Windows; iOS / macOS / Linux are buildable but less tested.
+> Android, Web and Windows, plus experimental Linux builds; iOS / macOS are
+> buildable but less tested.
 > Licensed under [Apache-2.0](LICENSE).
 
 ## 特徴
@@ -36,7 +37,8 @@ Android / Web / Windows を中心に、iOS / macOS / Linux もビルドできま
 | Android | ✅ 主対応。Google Play で配信 |
 | Web | ✅ [kurage.demo2.jp](https://kurage.demo2.jp) で公開 |
 | Windows | ✅ インストーラー / ポータブル zip を [GitHub Releases](https://github.com/demodemo0818/kurage/releases) で配布 |
-| iOS / macOS / Linux | ⚠️ ビルド可能だが未検証・未配布 |
+| Linux | 🧪 試験的。x64 の tar.gz を [GitHub Releases](https://github.com/demodemo0818/kurage/releases) で配布 (Ubuntu 24.04 以降。動画再生は不可) |
+| iOS / macOS | ⚠️ ビルド可能だが未検証・未配布 |
 
 ## ビルド方法
 

@@ -7,7 +7,7 @@
 *[日本語版 README はこちら](README.md)*
 
 A Mastodon client built with Flutter.
-Targets Android / Web / Windows primarily; iOS / macOS / Linux are also buildable.
+Targets Android / Web / Windows primarily, with experimental Linux builds; iOS / macOS are also buildable.
 
 ## Features
 
@@ -33,7 +33,8 @@ Targets Android / Web / Windows primarily; iOS / macOS / Linux are also buildabl
 | Android | ✅ Primary target. Distributed on Google Play |
 | Web | ✅ Hosted at [kurage.demo2.jp](https://kurage.demo2.jp) |
 | Windows | ✅ Installer / portable zip distributed via [GitHub Releases](https://github.com/demodemo0818/kurage/releases) |
-| iOS / macOS / Linux | ⚠️ Buildable but untested and not distributed |
+| Linux | 🧪 Experimental. x64 tar.gz distributed via [GitHub Releases](https://github.com/demodemo0818/kurage/releases) (Ubuntu 24.04 or later; no video playback) |
+| iOS / macOS | ⚠️ Buildable but untested and not distributed |
 
 ## Building
 
